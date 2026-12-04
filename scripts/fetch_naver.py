@@ -288,8 +288,18 @@ def apply_prices(portfolio, kr_map, us_map, updated_at_kst, asof_iso=None):
 
         # eval_amount / cost_amount — 원화 환산
         if market == 'US':
-            h['eval_amount'] = round(price     * qty * usd_krw)
-            h['cost_amount'] = round(avg_price * qty * usd_krw)
+            h['eval_amount'] = round(price * qty * usd_krw)
+            # 평균 매입환율(buy_fx, 원/$)이 있으면 원가 = 평단가($) × 수량 × 매입환율.
+            # (GAS가 구버전 cost_krw 총액도 환율로 환산해 buy_fx 로 내려준다)
+            # 없으면 기존처럼 평단가 × 수량 × 오늘 환율 (이 경우 원화 수익률 = 달러 수익률, 화면에 ⚠ 표시됨)
+            try:
+                buy_fx = float(str(h.get('buy_fx') or '').replace(',', '') or 0)
+            except ValueError:
+                buy_fx = 0.0
+            if buy_fx > 0:
+                h['cost_amount'] = round(avg_price * qty * buy_fx)
+            else:
+                h['cost_amount'] = round(avg_price * qty * usd_krw)
         else:
             h['eval_amount'] = round(price     * qty)
             h['cost_amount'] = round(avg_price * qty)
