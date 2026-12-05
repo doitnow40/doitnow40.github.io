@@ -2002,10 +2002,10 @@ tbody td:nth-child(2) { text-align:left; color:var(--text2); font-size:11px; }
     </div>
 
     <div class="form-group" id="costKrwGroup" style="display:none">
-      <label class="form-label">증권사 원화 매입금액 (총액, 원)
-        <span style="color:var(--text2);font-size:11px">— MTS 주식잔고의 누적 매입금액(원)을 수량·평균매입가와 함께 그대로 입력하세요. 분할 매수했다면 합쳐진 값입니다.</span>
+      <label class="form-label">증권사 원화 평균 매입가 (원/주)
+        <span style="color:var(--text2);font-size:11px">— MTS 주식잔고(원화 보기)의 <strong>매입가(원)</strong>를 그대로 입력하세요. 위의 평균 매수가($)와 나눠 매입환율을 자동 계산합니다. 분할 매수했다면 MTS에 합쳐져 표시된 값입니다.</span>
       </label>
-      <input class="form-input" id="formCostKrw" type="number" placeholder="예: 5089350" min="0" oninput="updateBuyFxPreview()">
+      <input class="form-input" id="formCostKrw" type="number" placeholder="예: 121175" min="0" step="any" oninput="updateBuyFxPreview()">
       <div id="buyFxPreview" style="margin-top:6px;font-size:12px;color:var(--text2);min-height:16px"></div>
     </div>
 
@@ -5137,10 +5137,10 @@ const ac = {
 
 // 거래통화 선택 토글
 // ── 해외종목 평균 매입환율 미리보기 ──────────────────────────
-// 환율 = 증권사 원화 매입금액 ÷ (평균 매입가$ × 수량). 저장 시 종목마다 이 환율을 기록한다.
-function calcBuyFx(qty, avg, krw) {
-  if (!(qty > 0) || !(avg > 0) || !(krw > 0)) return 0;
-  return Math.round(krw / (qty * avg) * 10000) / 10000;
+// 환율 = 증권사 원화 평균 매입가(원/주) ÷ 평균 매수가($). 수량과 무관. 저장 시 종목마다 이 환율을 기록한다.
+function calcBuyFx(avgUsd, krwPerShare) {
+  if (!(avgUsd > 0) || !(krwPerShare > 0)) return 0;
+  return Math.round(krwPerShare / avgUsd * 10000) / 10000;
 }
 function updateBuyFxPreview() {
   const box = document.getElementById('buyFxPreview');
@@ -5153,15 +5153,17 @@ function updateBuyFxPreview() {
     box.innerHTML = '비워두면 오늘 환율로 원가를 계산합니다 (원화 수익률이 달러 수익률과 같아져 증권사와 다를 수 있음).';
     return;
   }
-  const fx = calcBuyFx(qty, avg, krw);
-  if (!fx) { box.innerHTML = '수량과 평균 매입가를 입력하면 매입환율이 계산됩니다.'; return; }
+  const fx = calcBuyFx(avg, krw);
+  if (!fx) { box.innerHTML = '평균 매수가($)를 입력하면 매입환율이 계산됩니다.'; return; }
   const today = state.usdKrw || parseFloat(state.config && state.config.USD_KRW) || 0;
   const diff  = today ? ` (오늘 ${Math.round(today).toLocaleString('ko-KR')}원 대비 ${fx - today >= 0 ? '+' : ''}${Math.round(fx - today).toLocaleString('ko-KR')}원)` : '';
-  let html = `<span style="color:var(--text1)">적용 매입환율 <strong>${fx.toLocaleString('ko-KR', {minimumFractionDigits:2, maximumFractionDigits:2})}원/$</strong>${diff}</span>`;
-  // 수정 중에 수량/평단가는 바꿨는데 원화 매입금액은 그대로면 경고 (추가 매수 후 원화금액 갱신을 빠뜨리기 쉬움)
+  const total = qty > 0 ? ` · 원화 원가 합계 ${Math.round(avg * qty * fx).toLocaleString('ko-KR')}원` : '';
+  let html = `<span style="color:var(--text1)">적용 매입환율 <strong>${fx.toLocaleString('ko-KR', {minimumFractionDigits:2, maximumFractionDigits:2})}원/$</strong>${diff}${total}</span>`;
+  // 수정 중에 평균 매수가($)는 바꿨는데 원화 평균 매입가는 그대로면 경고 (추가 매수 후 원화 값 갱신을 빠뜨리기 쉬움)
+  // 수량만 바뀐 경우는 환율에 영향이 없어 경고하지 않는다.
   const init = state.editingInitial;
-  if (state.editingId && init && init.krw > 0 && krw === init.krw && (qty !== init.qty || avg !== init.avg)) {
-    html += '<div style="color:#f0a040;margin-top:3px">⚠ 수량/평단가가 바뀌었는데 원화 매입금액은 그대로입니다. 증권사의 <u>누적</u> 원화 매입금액으로 갱신하세요.</div>';
+  if (state.editingId && init && init.krw > 0 && krw === init.krw && avg !== init.avg) {
+    html += '<div style="color:#f0a040;margin-top:3px">⚠ 평균 매수가($)가 바뀌었는데 원화 평균 매입가는 그대로입니다. MTS 원화 보기의 <u>매입가(원)</u>로 갱신하세요.</div>';
   }
   box.innerHTML = html;
 }
@@ -5401,11 +5403,12 @@ function openModal(holdingId = null) {
       document.getElementById('formAvgPrice').value = h.avg_price;
       document.getElementById('formCurrentValue').value = h.is_fund && h.current_value ? h.current_value : '';
       // 매입환율이 있는 해외종목은 원화 매입금액(= 평단가 × 수량 × 매입환율)을 채워 준다
-      document.getElementById('formCostKrw').value = (h.market === 'US' && h.buy_fx && h.cost_amount) ? Math.round(h.cost_amount) : '';
+      const krwPerShare = (h.market === 'US' && h.buy_fx) ? Math.round((parseFloat(h.avg_price) || 0) * parseFloat(h.buy_fx)) : 0;
+      document.getElementById('formCostKrw').value = krwPerShare || '';
       state.editingInitial = {
         qty: parseFloat(h.quantity) || 0,
         avg: parseFloat(h.avg_price) || 0,
-        krw: (h.market === 'US' && h.buy_fx && h.cost_amount) ? Math.round(h.cost_amount) : 0,
+        krw: krwPerShare,
       };
       updateBuyFxPreview();
       // 수정 전 원본값 저장 (GAS 행 탐색용)
@@ -5494,15 +5497,15 @@ async function submitHolding() {
     return;
   }
 
-  // 해외종목 평균 매입환율: 원화 매입금액 ÷ (평균 매입가$ × 수량). 비우면 수정 시 환율 삭제(0), 추가 시 미저장.
+  // 해외종목 평균 매입환율: 원화 평균 매입가(원/주) ÷ 평균 매수가($). 비우면 수정 시 환율 삭제(0), 추가 시 미저장.
   let buyFx;
   if (document.getElementById('formMarket').value === 'US') {
     const krwIn = parseFloat(document.getElementById('formCostKrw').value);
     if (krwIn > 0) {
-      buyFx = calcBuyFx(qty, avg, krwIn);
+      buyFx = calcBuyFx(avg, krwIn);
       const init = state.editingInitial;
-      if (state.editingId && init && init.krw > 0 && krwIn === init.krw && (qty !== init.qty || avg !== init.avg)) {
-        if (!confirm('수량 또는 평균 매입가가 바뀌었는데 원화 매입금액은 그대로입니다.\n증권사의 누적 원화 매입금액으로 갱신하셨나요?\n\n[확인] 그대로 저장   [취소] 돌아가서 수정')) return;
+      if (state.editingId && init && init.krw > 0 && krwIn === init.krw && avg !== init.avg) {
+        if (!confirm('평균 매수가($)가 바뀌었는데 원화 평균 매입가는 그대로입니다.\nMTS 원화 보기의 매입가(원)로 갱신하셨나요?\n\n[확인] 그대로 저장   [취소] 돌아가서 수정')) return;
       }
     } else if (state.editingId) {
       buyFx = 0;
@@ -5537,7 +5540,16 @@ async function submitHolding() {
     });
     const result = await res.json();
     if (result.error) throw new Error(result.error);
-    await btnDone(btn, orig, '저장 완료');
+    // 매입환율이 실제로 저장됐는지 서버 응답으로 확인 (구버전 GAS는 이 필드를 돌려주지 않는다)
+    const savedFx = Number(result.buy_fx);
+    if (data.buy_fx > 0 && !(savedFx > 0)) {
+      btnError(btn, orig);
+      alert('⚠ 종목은 저장됐지만 매입환율은 서버에 저장되지 않았습니다.\nGAS를 최신 코드로 저장한 뒤 "배포 관리 → 새 버전"으로 다시 배포했는지 확인해 주세요.');
+      closeModal();
+      await loadData();
+      return;
+    }
+    await btnDone(btn, orig, savedFx > 0 ? '저장 완료 · 매입환율 ' + savedFx.toLocaleString('ko-KR', {minimumFractionDigits:2, maximumFractionDigits:2}) : '저장 완료');
     closeModal();
     await loadData();
   } catch (err) {
@@ -5631,7 +5643,7 @@ function makeStockNameHtml(h, nameText) {
     const yClick = "openYahoo('" + ticker.replace(/'/g,"\'") + "',event)";
     html += ' <span onclick="' + yClick + '" title="Yahoo Finance" style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:3px;background:rgba(100,181,246,.2);color:#64b5f6;font-size:8px;font-weight:900;cursor:pointer;flex-shrink:0;border:1px solid rgba(100,181,246,.35);user-select:none;vertical-align:middle">Y</span>';
     if (h.fx_missing) {
-      html += ' <span title="매입환율이 입력되지 않아 오늘 환율로 원가를 계산 중입니다. 종목 수정(연필)에서 증권사 원화 매입금액을 입력하세요." style="font-size:9px;font-weight:700;color:#f0a040;border:1px solid rgba(240,160,64,.5);border-radius:3px;padding:0 3px;vertical-align:middle;cursor:help">⚠환율</span>';
+      html += ' <span title="매입환율이 입력되지 않아 오늘 환율로 원가를 계산 중입니다. 종목 수정(연필)에서 증권사 원화 평균 매입가(원/주)를 입력하세요." style="font-size:9px;font-weight:700;color:#f0a040;border:1px solid rgba(240,160,64,.5);border-radius:3px;padding:0 3px;vertical-align:middle;cursor:help">⚠환율</span>';
     }
   }
   return html;
